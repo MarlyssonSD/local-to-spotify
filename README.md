@@ -96,8 +96,17 @@ O cache fica no arquivo `.cache` da raiz do projeto e é reutilizado entre requi
 | `GET` | `/api/v1/health` | — | Estado da API |
 | `GET` | `/api/v1/musicas/buscar` | `titulo` obrigatório; `artista` opcional | Resultados ordenados pelo Jaccard existente |
 | `GET` | `/api/v1/playlists` | — | Playlists do usuário autenticado |
+| `POST` | `/api/v1/playlists/artista/sincronizar` | `playlist_origem` e `artista` obrigatórios | Cria a playlist do artista ou adiciona as faixas ainda ausentes |
 | `GET` | `/api/v1/auth/authorize` | — | URL para autorização OAuth |
 | `GET` | `/api/v1/auth/callback` | Parâmetros enviados pelo Spotify | Confirmação sem tokens |
+
+Sincronize as músicas de um artista encontradas em uma playlist de origem:
+
+```http
+POST http://127.0.0.1:8000/api/v1/playlists/artista/sincronizar?playlist_origem=Minha%20Playlist&artista=Nome%20do%20Artista
+```
+
+O nome da playlist de origem e do artista é comparado sem diferenciar maiúsculas/minúsculas. Só são selecionadas faixas com um artista exatamente correspondente; a playlist de destino tem o nome do artista e é privada. Se ela já existir, apenas as faixas ausentes são adicionadas. Nomes de playlist duplicados retornam `409`; playlist de origem inexistente ou sem faixas do artista retorna `404`.
 
 Exemplo de busca:
 
@@ -144,7 +153,7 @@ GET http://127.0.0.1:8000/api/v1/playlists
 python -m unittest discover -s tests
 ```
 
-No Postman, selecione o método `GET` e informe a URL do endpoint. Para a busca, preencha `titulo` e, opcionalmente, `artista` na aba **Params**. Para as playlists e o health check, não são necessários parâmetros. Faça a autorização inicial pelo endpoint OAuth acima antes de testar busca ou playlists.
+No Postman, selecione o método `GET` ou `POST` e informe a URL do endpoint. Para a busca, preencha `titulo` e, opcionalmente, `artista` na aba **Params**. Para sincronizar uma playlist de artista, use `POST` e informe `playlist_origem` e `artista` na aba **Params**. Para listar playlists e consultar o health check, não são necessários parâmetros. Faça a autorização inicial pelo endpoint OAuth acima antes de testar busca ou playlists.
 
 ---
 

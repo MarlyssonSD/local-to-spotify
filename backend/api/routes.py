@@ -4,6 +4,7 @@ from spotipy import Spotify
 import backend.core.autenticar_spotify as auth
 import backend.service.playlist_service as service
 from backend.api.schemas import (
+    ArtistPlaylistSyncResponse,
     AuthorizationStatusResponse,
     AuthorizationUrlResponse,
     HealthResponse,
@@ -73,6 +74,59 @@ def listar_playlists(
     spotify: Spotify = Depends(auth.autentica_spotify_api),
 ) -> PlaylistListResponse:
     return PlaylistListResponse(playlists=service.listar_playlists(spotify))
+
+
+@router.post(
+    "/api/v1/playlists/artista/sincronizar",
+    response_model=ArtistPlaylistSyncResponse,
+    tags=["playlists"],
+)
+def sincronizar_playlist_artista(
+    playlist_origem: str = Query(min_length=1, max_length=200),
+    artista: str = Query(min_length=1, max_length=200),
+    spotify: Spotify = Depends(auth.autentica_spotify_api),
+) -> ArtistPlaylistSyncResponse:
+    playlist_origem = playlist_origem.strip()
+    artista = artista.strip()
+    if not playlist_origem or not artista:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "invalid_playlist_or_artist",
+                "message": "Informe o nome da playlist de origem e do artista.",
+            },
+        )
+
+    try:
+        resultado = service.sincronizar_playlist_artista(
+            spotify, playlist_origem, artista
+        )
+    except service.PlaylistNotFoundError:
+        raise HTTPException(
+            status_code=404,
+            detail={
+                "code": "source_playlist_not_found",
+                "message": "A playlist de origem não foi encontrada.",
+            },
+        ) from None
+    except service.ArtistTracksNotFoundError:
+        raise HTTPException(
+            status_code=404,
+            detail={
+                "code": "artist_tracks_not_found",
+                "message": "Nenhuma música desse artista foi encontrada na playlist de origem.",
+            },
+        ) from None
+    except service.AmbiguousPlaylistError:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "ambiguous_playlist_name",
+                "message": "Há mais de uma playlist com esse nome. Renomeie as playlists para continuar.",
+            },
+        ) from None
+
+    return ArtistPlaylistSyncResponse(**resultado)
 
 
 @router.get(

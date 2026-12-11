@@ -7,7 +7,7 @@ from unittest.mock import ANY, Mock, patch
 from fastapi.testclient import TestClient
 from spotipy.exceptions import SpotifyException, SpotifyOauthError
 
-from backend.api.routes import auth
+from backend.api.routes import auth, service
 from backend.core.autenticar_spotify import autentica_spotify_api
 from backend.mainApp import app
 
@@ -76,6 +76,46 @@ class ApiTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), {"playlists": playlists})
+
+    def test_artist_playlist_sync_endpoint_trims_parameters_and_returns_result(self) -> None:
+        result = {
+            "playlist": {
+                "id": "artist-playlist-id",
+                "nome": "Artista",
+                "total_musicas": 2,
+            },
+            "criada": True,
+            "musicas_encontradas": 2,
+            "musicas_adicionadas": 2,
+        }
+        with patch(
+            "backend.api.routes.service.sincronizar_playlist_artista",
+            return_value=result,
+        ) as sync:
+            response = self.client.post(
+                "/api/v1/playlists/artista/sincronizar",
+                params={"playlist_origem": " Acervo ", "artista": " Artista "},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), result)
+        sync.assert_called_once_with(ANY, "Acervo", "Artista")
+
+    def test_artist_playlist_sync_returns_not_found_for_missing_tracks(self) -> None:
+        with patch(
+            "backend.api.routes.service.sincronizar_playlist_artista",
+            side_effect=service.ArtistTracksNotFoundError(),
+        ):
+            response = self.client.post(
+                "/api/v1/playlists/artista/sincronizar",
+                params={"playlist_origem": "Acervo", "artista": "Inexistente"},
+            )
+
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(
+            response.json()["detail"]["code"],
+            "artist_tracks_not_found",
+        )
 
     def test_spotify_errors_are_sanitized(self) -> None:
         with patch(

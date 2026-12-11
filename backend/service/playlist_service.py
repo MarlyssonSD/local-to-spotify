@@ -1,10 +1,25 @@
-
-import backend.core.config as config 
 import logging
+from typing import Any
 
+from spotipy import Spotify
+
+import backend.core.config as config
 from backend.utils.utils import jaccard_sim
 
 logger = logging.getLogger(__name__)
+
+
+class PlaylistNotFoundError(Exception):
+    """Raised when the requested source playlist does not exist."""
+
+
+class AmbiguousPlaylistError(Exception):
+    """Raised when a playlist name matches multiple user playlists."""
+
+
+class ArtistTracksNotFoundError(Exception):
+    """Raised when the source playlist has no tracks for the requested artist."""
+
 
 def buscar_musica(sp, titulo, artista=""):
     query = f"{titulo} {artista}".strip()
@@ -84,6 +99,116 @@ def listar_playlists(sp):
         logger.info(f"- {p['nome']} (ID: {p['id']}, Total de músicas: {p['total_musicas']})")
         
     return playlists
+
+
+def _nome_corresponde(nome: str, procurado: str) -> bool:
+    return nome.strip().casefold() == procurado.strip().casefold()
+
+
+def _obter_ids_faixas_playlist(sp: Spotify, playlist_id: str) -> list[dict[str, Any]]:
+    faixas: list[dict[str, Any]] = []
+    resultados = sp.playlist_items(
+        playlist_id,
+        fields="items.track.id,items.track.artists.name,next",
+        additional_types=["track"],
+    )
+    while resultados:
+        faixas.extend(resultados.get("items", []))
+        if resultados.get("next"):
+            resultados = sp.next(resultados)
+        else:
+            break
+    return faixas
+
+
+def sincronizar_playlist_artista(
+    sp: Spotify, playlist_origem: str, artista: str
+) -> dict[str, Any]:
+    """Create or update an artist playlist using tracks from a source playlist."""
+    playlists = listar_playlists(sp)
+
+    playlists_origem = [
+        playlist
+        for playlist in playlists
+        if _nome_corresponde(playlist["nome"], playlist_origem)
+    ]
+    if not playlists_origem:
+        raise PlaylistNotFoundError(playlist_origem)
+    if len(playlists_origem) > 1:
+        raise AmbiguousPlaylistError(playlist_origem)
+    origem = playlists_origem[0]
+
+    playlists_artista = [
+        playlist
+        for playlist in playlists
+        if _nome_corresponde(playlist["nome"], artista)
+    ]
+    if len(playlists_artista) > 1:
+        raise AmbiguousPlaylistError(artista)
+    destino = playlists_artista[0] if playlists_artista else None
+
+    artista_procurado = artista.strip().casefold()
+    ids_origem: list[str] = []
+    ids_vistos: set[str] = set()
+    for item in _obter_ids_faixas_playlist(sp, origem["id"]):
+        track = item.get("track")
+        if not track:
+            continue
+        artistas = track.get("artists") or []
+        corresponde = any(
+            artista_info.get("name", "").strip().casefold() == artista_procurado
+            for artista_info in artistas
+            if artista_info.get("name")
+        )
+        track_id = track.get("id")
+        if corresponde and track_id and track_id not in ids_vistos:
+            ids_origem.append(track_id)
+            ids_vistos.add(track_id)
+
+    if not ids_origem:
+        raise ArtistTracksNotFoundError(artista)
+
+    criada = destino is None
+    if criada:
+        user_id = sp.current_user()["id"]
+        playlist_criada = sp.user_playlist_create(
+            user=user_id,
+            name=artista.strip(),
+            public=False,
+        )
+        destino = {
+            "id": playlist_criada["id"],
+            "nome": playlist_criada["name"],
+            "total_musicas": 0,
+        }
+        ids_existentes: set[str] = set()
+    else:
+        ids_existentes = {
+            track["track"]["id"]
+            for track in _obter_ids_faixas_playlist(sp, destino["id"])
+            if track.get("track") and track["track"].get("id")
+        }
+
+    ids_para_adicionar = [
+        track_id for track_id in ids_origem if track_id not in ids_existentes
+    ]
+    for inicio in range(0, len(ids_para_adicionar), 100):
+        sp.playlist_add_items(
+            destino["id"], ids_para_adicionar[inicio : inicio + 100]
+        )
+
+    total_musicas = destino["total_musicas"] + len(ids_para_adicionar)
+    return {
+        "playlist": {
+            "id": destino["id"],
+            "nome": destino["nome"],
+            "total_musicas": total_musicas,
+        },
+        "criada": criada,
+        "musicas_encontradas": len(ids_origem),
+        "musicas_adicionadas": len(ids_para_adicionar),
+    }
+
 
 def listar_musicas_curtidas(sp):
     musicas = []

@@ -26,6 +26,13 @@ class PlaylistListResponse(BaseModel):
     playlists: list[PlaylistResponse]
 
 
+class ArtistPlaylistSyncResponse(BaseModel):
+    playlist: PlaylistResponse
+    criada: bool
+    musicas_encontradas: int
+    musicas_adicionadas: int
+
+
 class AuthorizationUrlResponse(BaseModel):
     authorization_url: str
 
