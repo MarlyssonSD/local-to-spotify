@@ -42,6 +42,7 @@ Desenvolvido em **Python 3.10+**, utilizando:
 - [Mutagen](https://pypi.org/project/mutagen/) – leitura de metadados de áudio
 - [Spotipy](https://spotipy.readthedocs.io/) – Spotify Web API
 - [dotenv](https://pypi.org/project/python-dotenv/) – variáveis de ambiente
+- [FastAPI](https://fastapi.tiangolo.com/) e [Uvicorn](https://www.uvicorn.org/) – API REST
 
 Instale com:
 ```bash
@@ -57,10 +58,93 @@ Copie o arquivo `.env.example` para `.env` e adicione:
 ```
 SPOTIPY_CLIENT_ID=seu_id
 SPOTIPY_CLIENT_SECRET=seu_secret
-SPOTIPY_REDIRECT_URI=http://localhost:8888/callback
+SPOTIPY_REDIRECT_URI=http://127.0.0.1:8000/api/v1/auth/callback
 ```
 
-👉 No [Spotify Developer Dashboard](https://developer.spotify.com), crie uma app e configure essa URI (mesmo que seja `http://localhost:8888/callback`). Exclua o cache (`.cache`) após adicionar novos escopos.
+👉 No [Spotify Developer Dashboard](https://developer.spotify.com), crie uma app e configure a mesma URI cadastrada em `SPOTIPY_REDIRECT_URI`. Exclua o cache (`.cache`) após adicionar novos escopos.
+
+## API REST (FastAPI)
+
+O backend também disponibiliza a busca de músicas e a listagem de playlists pela API. Configure as três variáveis Spotify acima, cadastre a URI de callback no Spotify Developer Dashboard e instale as dependências:
+
+```bash
+pip install -r requirements.txt
+```
+
+Inicie a API na raiz do projeto:
+
+```bash
+uvicorn backend.mainApp:app --reload
+```
+
+O Swagger fica disponível em `http://127.0.0.1:8000/docs`.
+
+### Autorização Spotify
+
+Antes de consultar músicas ou playlists, faça uma autorização inicial:
+
+1. Envie `GET http://127.0.0.1:8000/api/v1/auth/authorize`.
+2. Abra o valor de `authorization_url` no navegador e autorize o aplicativo.
+3. O Spotify redirecionará para o callback configurado; a API salvará o cache de tokens localmente.
+
+O cache fica no arquivo `.cache` da raiz do projeto e é reutilizado entre requisições. Access Tokens e Refresh Tokens não são retornados pela API. Se o Refresh Token for revogado, a API solicita uma nova autorização; execute novamente o fluxo acima.
+
+### Endpoints
+
+| Método | Caminho | Parâmetros | Resposta |
+| --- | --- | --- | --- |
+| `GET` | `/api/v1/health` | — | Estado da API |
+| `GET` | `/api/v1/musicas/buscar` | `titulo` obrigatório; `artista` opcional | Resultados ordenados pelo Jaccard existente |
+| `GET` | `/api/v1/playlists` | — | Playlists do usuário autenticado |
+| `GET` | `/api/v1/auth/authorize` | — | URL para autorização OAuth |
+| `GET` | `/api/v1/auth/callback` | Parâmetros enviados pelo Spotify | Confirmação sem tokens |
+
+Exemplo de busca:
+
+```http
+GET http://127.0.0.1:8000/api/v1/musicas/buscar?titulo=Nome%20da%20Musica&artista=Nome%20do%20Artista
+```
+
+Resposta:
+
+```json
+{
+  "resultados": [
+    {
+      "id": "spotify-track-id",
+      "nome": "Nome da Musica",
+      "artistas": "Nome do Artista",
+      "score": 1.0
+    }
+  ]
+}
+```
+
+Exemplo de playlists:
+
+```http
+GET http://127.0.0.1:8000/api/v1/playlists
+```
+
+```json
+{
+  "playlists": [
+    {
+      "id": "spotify-playlist-id",
+      "nome": "Minha Playlist",
+      "total_musicas": 12
+    }
+  ]
+}
+```
+
+### Testes
+
+```bash
+python -m unittest discover -s tests
+```
+
+No Postman, selecione o método `GET` e informe a URL do endpoint. Para a busca, preencha `titulo` e, opcionalmente, `artista` na aba **Params**. Para as playlists e o health check, não são necessários parâmetros. Faça a autorização inicial pelo endpoint OAuth acima antes de testar busca ou playlists.
 
 ---
 

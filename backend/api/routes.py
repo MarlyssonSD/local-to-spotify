@@ -1,0 +1,145 @@
+from fastapi import APIRouter, Depends, HTTPException, Query
+from spotipy import Spotify
+
+import backend.core.autenticar_spotify as auth
+import backend.service.playlist_service as service
+from backend.api.schemas import (
+    AuthorizationStatusResponse,
+    AuthorizationUrlResponse,
+    HealthResponse,
+    MusicSearchResponse,
+    PlaylistListResponse,
+)
+
+router = APIRouter()
+
+
+@router.get("/api/v1/health", response_model=HealthResponse, tags=["health"])
+def health_check() -> HealthResponse:
+    return HealthResponse(status="ok")
+
+
+@router.get(
+    "/api/v1/musicas/buscar",
+    response_model=MusicSearchResponse,
+    tags=["músicas"],
+)
+@router.get(
+    "/buscar-musica",
+    response_model=MusicSearchResponse,
+    tags=["músicas"],
+    include_in_schema=False,
+)
+def buscar_musica(
+    titulo: str = Query(min_length=1, max_length=200),
+    artista: str = Query(default="", max_length=200),
+    spotify: Spotify = Depends(auth.autentica_spotify_api),
+) -> MusicSearchResponse:
+    titulo = titulo.strip()
+    artista = artista.strip()
+    if not titulo:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "invalid_title",
+                "message": "O título da música não pode estar vazio.",
+            },
+        )
+
+    resultados = service.buscar_musica(spotify, titulo, artista)
+    if not resultados:
+        raise HTTPException(
+            status_code=404,
+            detail={
+                "code": "music_not_found",
+                "message": "Nenhuma música correspondente foi encontrada.",
+            },
+        )
+    return MusicSearchResponse(resultados=resultados)
+
+
+@router.get(
+    "/api/v1/playlists",
+    response_model=PlaylistListResponse,
+    tags=["playlists"],
+)
+@router.get(
+    "/listar-playlists",
+    response_model=PlaylistListResponse,
+    tags=["playlists"],
+    include_in_schema=False,
+)
+def listar_playlists(
+    spotify: Spotify = Depends(auth.autentica_spotify_api),
+) -> PlaylistListResponse:
+    return PlaylistListResponse(playlists=service.listar_playlists(spotify))
+
+
+@router.get(
+    "/api/v1/auth/authorize",
+    response_model=AuthorizationUrlResponse,
+    tags=["autenticação"],
+)
+def iniciar_autorizacao() -> AuthorizationUrlResponse:
+    return AuthorizationUrlResponse(
+        authorization_url=auth.criar_url_autorizacao()
+    )
+
+
+@router.get(
+    "/api/v1/auth/callback",
+    response_model=AuthorizationStatusResponse,
+    tags=["autenticação"],
+)
+def callback_autorizacao(
+    state: str = Query(min_length=1),
+    code: str | None = Query(default=None),
+    error: str | None = Query(default=None),
+) -> AuthorizationStatusResponse:
+    if error:
+        try:
+            auth.cancelar_autorizacao(state)
+        except auth.SpotifyAuthorizationRequired:
+            raise HTTPException(
+                status_code=400,
+                detail={
+                    "code": "invalid_authorization_state",
+                    "message": "A solicitação de autorização é inválida ou expirou.",
+                },
+            ) from None
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "code": "spotify_authorization_denied",
+                "message": "A autorização do Spotify não foi concedida.",
+            },
+        )
+
+    if not code:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "code": "missing_authorization_code",
+                "message": "O Spotify não retornou um código de autorização.",
+            },
+        )
+
+    try:
+        auth.concluir_autorizacao(code, state)
+    except auth.SpotifyAuthorizationRequired:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "code": "invalid_authorization",
+                "message": "A autorização expirou ou não é válida. Inicie uma nova.",
+            },
+        ) from None
+    except auth.SpotifyIntegrationError:
+        raise HTTPException(
+            status_code=502,
+            detail={
+                "code": "spotify_error",
+                "message": "Não foi possível concluir a autorização com o Spotify.",
+            },
+        ) from None
+    return AuthorizationStatusResponse(status="authorized")
