@@ -97,6 +97,7 @@ O cache fica no arquivo `.cache` da raiz do projeto e é reutilizado entre requi
 | `GET` | `/api/v1/musicas/buscar` | `titulo` obrigatório; `artista` opcional | Resultados ordenados pelo Jaccard existente |
 | `GET` | `/api/v1/playlists` | — | Playlists do usuário autenticado |
 | `POST` | `/api/v1/playlists/artista/sincronizar` | `playlist_origem` e `artista` obrigatórios; `forcar_atualizacao` opcional (padrão `false`) | Cria a playlist do artista ou adiciona as faixas ainda ausentes |
+| `POST` | `/api/v1/playlists/artistas/sincronizar` | JSON com `playlist_origem`, `artistas` e `forcar_atualizacao` opcional | Sincroniza vários artistas em uma chamada e retorna o resultado de cada um |
 | `GET` | `/api/v1/auth/authorize` | — | URL para autorização OAuth |
 | `GET` | `/api/v1/auth/callback` | Parâmetros enviados pelo Spotify | Confirmação sem tokens |
 
@@ -115,6 +116,23 @@ POST http://127.0.0.1:8000/api/v1/playlists/artista/sincronizar?playlist_origem=
 O cache é perdido quando a aplicação reinicia. A lista de playlists e as faixas da playlist de destino continuam sendo consultadas normalmente.
 
 O nome da playlist de origem e do artista é comparado sem diferenciar maiúsculas/minúsculas. Só são selecionadas faixas com um artista exatamente correspondente; a playlist de destino tem o nome do artista e é privada. Se ela já existir, apenas as faixas ausentes são adicionadas. Nomes de playlist duplicados retornam `409`; playlist de origem inexistente ou sem faixas do artista retorna `404`.
+
+Para sincronizar vários artistas de uma vez, envie uma lista no corpo da requisição:
+
+```http
+POST http://127.0.0.1:8000/api/v1/playlists/artistas/sincronizar
+Content-Type: application/json
+```
+
+```json
+{
+  "playlist_origem": "Minha Playlist",
+  "artistas": ["Artista A", "Artista B", "Artista C"],
+  "forcar_atualizacao": false
+}
+```
+
+A aplicação lê a playlist de origem uma vez e retorna o status de cada artista. Playlists de destino existentes recebem somente as faixas ausentes; faixas antigas não são removidas. Artistas sem faixas na origem ou com nomes de playlist de destino ambíguos aparecem no resultado sem interromper os demais. `criada` será `false` quando nenhuma playlist tiver sido criada; `playlist` é omitida quando não há uma playlist correspondente e informada se ela já existir.
 
 Exemplo de busca:
 

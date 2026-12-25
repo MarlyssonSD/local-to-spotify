@@ -159,15 +159,9 @@ def _obter_ids_faixas_playlist_cacheados(
     return faixas
 
 
-def sincronizar_playlist_artista(
-    sp: Spotify,
-    playlist_origem: str,
-    artista: str,
-    forcar_atualizacao: bool = False,
+def _localizar_playlist_origem(
+    playlists: list[dict[str, Any]], playlist_origem: str
 ) -> dict[str, Any]:
-    """Create or update an artist playlist using tracks from a source playlist."""
-    playlists = listar_playlists(sp)
-
     playlists_origem = [
         playlist
         for playlist in playlists
@@ -177,8 +171,33 @@ def sincronizar_playlist_artista(
         raise PlaylistNotFoundError(playlist_origem)
     if len(playlists_origem) > 1:
         raise AmbiguousPlaylistError(playlist_origem)
-    origem = playlists_origem[0]
+    return playlists_origem[0]
 
+
+def _indexar_faixas_por_artista(
+    faixas: list[dict[str, Any]],
+) -> dict[str, list[str]]:
+    ids_por_artista: dict[str, list[str]] = {}
+    ids_vistos_por_artista: dict[str, set[str]] = {}
+    for item in faixas:
+        track = item.get("track")
+        if not track or not track.get("id"):
+            continue
+        track_id = track["id"]
+        for artista_info in track.get("artists") or []:
+            nome_artista = artista_info.get("name", "").strip().casefold()
+            if not nome_artista:
+                continue
+            ids_vistos = ids_vistos_por_artista.setdefault(nome_artista, set())
+            if track_id not in ids_vistos:
+                ids_por_artista.setdefault(nome_artista, []).append(track_id)
+                ids_vistos.add(track_id)
+    return ids_por_artista
+
+
+def _localizar_playlist_artista(
+    playlists: list[dict[str, Any]], artista: str
+) -> dict[str, Any] | None:
     playlists_artista = [
         playlist
         for playlist in playlists
@@ -186,34 +205,23 @@ def sincronizar_playlist_artista(
     ]
     if len(playlists_artista) > 1:
         raise AmbiguousPlaylistError(artista)
-    destino = playlists_artista[0] if playlists_artista else None
+    return playlists_artista[0] if playlists_artista else None
 
-    artista_procurado = artista.strip().casefold()
-    ids_origem: list[str] = []
-    ids_vistos: set[str] = set()
-    for item in _obter_ids_faixas_playlist_cacheados(
-        sp, origem["id"], forcar_atualizacao
-    ):
-        track = item.get("track")
-        if not track:
-            continue
-        artistas = track.get("artists") or []
-        corresponde = any(
-            artista_info.get("name", "").strip().casefold() == artista_procurado
-            for artista_info in artistas
-            if artista_info.get("name")
-        )
-        track_id = track.get("id")
-        if corresponde and track_id and track_id not in ids_vistos:
-            ids_origem.append(track_id)
-            ids_vistos.add(track_id)
 
+def _sincronizar_faixas_artista(
+    sp: Spotify,
+    artista: str,
+    ids_origem: list[str],
+    destino: dict[str, Any] | None,
+    user_id: str | None = None,
+) -> dict[str, Any]:
     if not ids_origem:
         raise ArtistTracksNotFoundError(artista)
 
     criada = destino is None
     if criada:
-        user_id = sp.current_user()["id"]
+        if user_id is None:
+            user_id = sp.current_user()["id"]
         playlist_criada = sp.user_playlist_create(
             user=user_id,
             name=artista.strip(),
@@ -251,6 +259,99 @@ def sincronizar_playlist_artista(
         "musicas_encontradas": len(ids_origem),
         "musicas_adicionadas": len(ids_para_adicionar),
     }
+
+
+def sincronizar_playlist_artista(
+    sp: Spotify,
+    playlist_origem: str,
+    artista: str,
+    forcar_atualizacao: bool = False,
+) -> dict[str, Any]:
+    """Create or update an artist playlist using tracks from a source playlist."""
+    playlists = listar_playlists(sp)
+    origem = _localizar_playlist_origem(playlists, playlist_origem)
+    faixas = _obter_ids_faixas_playlist_cacheados(
+        sp, origem["id"], forcar_atualizacao
+    )
+    ids_por_artista = _indexar_faixas_por_artista(faixas)
+    artista_normalizado = artista.strip().casefold()
+    ids_origem = ids_por_artista.get(artista_normalizado, [])
+    if not ids_origem:
+        raise ArtistTracksNotFoundError(artista)
+    destino = _localizar_playlist_artista(playlists, artista)
+    return _sincronizar_faixas_artista(sp, artista, ids_origem, destino)
+
+
+def sincronizar_playlists_artistas(
+    sp: Spotify,
+    playlist_origem: str,
+    artistas: list[str],
+    forcar_atualizacao: bool = False,
+) -> dict[str, Any]:
+    """Sync multiple artist playlists while reading the source playlist once."""
+    playlists = listar_playlists(sp)
+    origem = _localizar_playlist_origem(playlists, playlist_origem)
+    faixas = _obter_ids_faixas_playlist_cacheados(
+        sp, origem["id"], forcar_atualizacao
+    )
+    ids_por_artista = _indexar_faixas_por_artista(faixas)
+    resultados: list[dict[str, Any] | None] = [None] * len(artistas)
+    sincronizacoes: list[
+        tuple[int, str, list[str], dict[str, Any] | None]
+    ] = []
+
+    for indice, artista in enumerate(artistas):
+        ids_origem = ids_por_artista.get(artista.strip().casefold(), [])
+        if not ids_origem:
+            resultado_sem_faixas: dict[str, Any] = {
+                "artista": artista,
+                "status": "sem_faixas_na_origem",
+                "criada": False,
+                "musicas_encontradas": 0,
+                "musicas_adicionadas": 0,
+            }
+            try:
+                destino = _localizar_playlist_artista(playlists, artista)
+            except AmbiguousPlaylistError:
+                destino = None
+            if destino is not None:
+                resultado_sem_faixas["playlist"] = {
+                    "id": destino["id"],
+                    "nome": destino["nome"],
+                    "total_musicas": destino["total_musicas"],
+                }
+            resultados[indice] = resultado_sem_faixas
+            continue
+
+        try:
+            destino = _localizar_playlist_artista(playlists, artista)
+        except AmbiguousPlaylistError:
+            resultados[indice] = {
+                "artista": artista,
+                "status": "playlist_destino_ambigua",
+                "criada": False,
+                "musicas_encontradas": len(ids_origem),
+                "musicas_adicionadas": 0,
+            }
+            continue
+
+        sincronizacoes.append((indice, artista, ids_origem, destino))
+
+    user_id: str | None = None
+    if any(destino is None for _, _, _, destino in sincronizacoes):
+        user_id = sp.current_user()["id"]
+
+    for indice, artista, ids_origem, destino in sincronizacoes:
+        resultado = _sincronizar_faixas_artista(
+            sp, artista, ids_origem, destino, user_id
+        )
+        resultados[indice] = {
+            "artista": artista,
+            "status": "sincronizada",
+            **resultado,
+        }
+
+    return {"resultados": [resultado for resultado in resultados if resultado]}
 
 
 def listar_musicas_curtidas(sp):

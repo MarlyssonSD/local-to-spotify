@@ -216,7 +216,12 @@ class ArtistPlaylistSyncTests(unittest.TestCase):
 
         with patch(
             "backend.service.playlist_service.time.monotonic",
-            side_effect=[0, 0, 301, 301],
+            side_effect=[
+                0,
+                0,
+                playlist_service.CACHE_PLAYLIST_TTL_SECONDS + 1,
+                playlist_service.CACHE_PLAYLIST_TTL_SECONDS + 1,
+            ],
         ):
             first = playlist_service._obter_ids_faixas_playlist_cacheados(
                 spotify, "expired-source-id", False
@@ -228,6 +233,124 @@ class ArtistPlaylistSyncTests(unittest.TestCase):
         self.assertEqual(first[0]["track"]["id"], "first-track")
         self.assertEqual(second[0]["track"]["id"], "second-track")
         self.assertEqual(spotify.playlist_items.call_count, 2)
+
+    def test_syncs_multiple_artists_after_reading_source_playlist_once(self) -> None:
+        spotify = Mock()
+        spotify.current_user_playlists.return_value = {
+            "items": [
+                playlist("Acervo", "batch-source-id", 3),
+                playlist("Artista A", "artist-a-id", 1),
+            ],
+            "next": None,
+        }
+        spotify.playlist_items.side_effect = [
+            {
+                "items": [
+                    track("a-existing", "Artista A"),
+                    track("a-new", "Artista A"),
+                    track("b-track", "Artista B"),
+                ],
+                "next": None,
+            },
+            {"items": [track("a-existing", "Artista A")], "next": None},
+        ]
+        spotify.current_user.return_value = {"id": "user-id"}
+        spotify.user_playlist_create.return_value = {
+            "id": "artist-b-id",
+            "name": "Artista B",
+        }
+
+        result = playlist_service.sincronizar_playlists_artistas(
+            spotify,
+            "Acervo",
+            ["Artista A", "Artista B", "Artista C"],
+        )
+
+        artist_a, artist_b, artist_c = result["resultados"]
+        self.assertEqual(
+            [artist["status"] for artist in result["resultados"]],
+            ["sincronizada", "sincronizada", "sem_faixas_na_origem"],
+        )
+        self.assertEqual(artist_a["musicas_adicionadas"], 1)
+        self.assertEqual(artist_b["musicas_adicionadas"], 1)
+        self.assertEqual(artist_c["musicas_encontradas"], 0)
+        self.assertFalse(artist_c["criada"])
+        self.assertNotIn("playlist", artist_c)
+        self.assertEqual(spotify.current_user_playlists.call_count, 1)
+        self.assertEqual(spotify.playlist_items.call_count, 2)
+        self.assertEqual(
+            [call.args for call in spotify.playlist_add_items.call_args_list],
+            [
+                ("artist-a-id", ["a-new"]),
+                ("artist-b-id", ["b-track"]),
+            ],
+        )
+        spotify.current_user.assert_called_once_with()
+
+    def test_batch_sync_reports_ambiguous_destination_without_changing_it(self) -> None:
+        spotify = Mock()
+        spotify.current_user_playlists.return_value = {
+            "items": [
+                playlist("Acervo", "ambiguous-source-id", 1),
+                playlist("Artista", "artist-one-id", 1),
+                playlist(" artista ", "artist-two-id", 1),
+            ],
+            "next": None,
+        }
+        spotify.playlist_items.return_value = {
+            "items": [track("source-track", "Artista")],
+            "next": None,
+        }
+
+        result = playlist_service.sincronizar_playlists_artistas(
+            spotify, "Acervo", ["Artista"]
+        )
+
+        self.assertEqual(
+            result["resultados"][0]["status"],
+            "playlist_destino_ambigua",
+        )
+        self.assertFalse(result["resultados"][0]["criada"])
+        self.assertNotIn("playlist", result["resultados"][0])
+        self.assertEqual(result["resultados"][0]["musicas_encontradas"], 1)
+        spotify.playlist_items.assert_called_once()
+        spotify.playlist_add_items.assert_not_called()
+        spotify.user_playlist_create.assert_not_called()
+
+    def test_no_source_tracks_returns_existing_playlist_without_changing_it(self) -> None:
+        spotify = Mock()
+        spotify.current_user_playlists.return_value = {
+            "items": [
+                playlist("Acervo", "no-tracks-source-id", 1),
+                playlist("Artista", "existing-artist-id", 7),
+            ],
+            "next": None,
+        }
+        spotify.playlist_items.return_value = {
+            "items": [track("other-track", "Outro Artista")],
+            "next": None,
+        }
+
+        result = playlist_service.sincronizar_playlists_artistas(
+            spotify, "Acervo", ["Artista"]
+        )
+
+        artist_result = result["resultados"][0]
+        self.assertEqual(artist_result["status"], "sem_faixas_na_origem")
+        self.assertEqual(
+            artist_result["playlist"],
+            {
+                "id": "existing-artist-id",
+                "nome": "Artista",
+                "total_musicas": 7,
+            },
+        )
+        self.assertFalse(artist_result["criada"])
+        self.assertEqual(artist_result["musicas_encontradas"], 0)
+        self.assertEqual(artist_result["musicas_adicionadas"], 0)
+        spotify.playlist_items.assert_called_once()
+        spotify.playlist_add_items.assert_not_called()
+        spotify.user_playlist_create.assert_not_called()
 
 
 if __name__ == "__main__":

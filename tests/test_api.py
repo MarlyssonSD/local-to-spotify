@@ -132,6 +132,92 @@ class ApiTests(unittest.TestCase):
             ANY, "Acervo", "Artista", forcar_atualizacao=True
         )
 
+    def test_batch_artist_sync_trims_names_and_returns_per_artist_results(self) -> None:
+        result = {
+            "resultados": [
+                {
+                    "artista": "Artista A",
+                    "status": "sincronizada",
+                    "playlist": {
+                        "id": "artist-a-id",
+                        "nome": "Artista A",
+                        "total_musicas": 2,
+                    },
+                    "criada": False,
+                    "musicas_encontradas": 2,
+                    "musicas_adicionadas": 1,
+                },
+                {
+                    "artista": "Artista B",
+                    "status": "sem_faixas_na_origem",
+                    "criada": False,
+                    "musicas_encontradas": 0,
+                    "musicas_adicionadas": 0,
+                },
+            ]
+        }
+        with patch(
+            "backend.api.routes.service.sincronizar_playlists_artistas",
+            return_value=result,
+        ) as sync:
+            response = self.client.post(
+                "/api/v1/playlists/artistas/sincronizar",
+                json={
+                    "playlist_origem": " Acervo ",
+                    "artistas": [" Artista A ", "Artista B"],
+                    "forcar_atualizacao": True,
+                },
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), result)
+        sync.assert_called_once_with(
+            ANY,
+            "Acervo",
+            ["Artista A", "Artista B"],
+            forcar_atualizacao=True,
+        )
+
+    def test_batch_artist_sync_omits_missing_playlist_instead_of_returning_null(self) -> None:
+        result = {
+            "resultados": [
+                {
+                    "artista": "Artista",
+                    "status": "sem_faixas_na_origem",
+                    "criada": False,
+                    "musicas_encontradas": 0,
+                    "musicas_adicionadas": 0,
+                }
+            ]
+        }
+        with patch(
+            "backend.api.routes.service.sincronizar_playlists_artistas",
+            return_value=result,
+        ):
+            response = self.client.post(
+                "/api/v1/playlists/artistas/sincronizar",
+                json={"playlist_origem": "Acervo", "artistas": ["Artista"]},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), result)
+
+    def test_batch_artist_sync_rejects_duplicate_artist_names(self) -> None:
+        with patch(
+            "backend.api.routes.service.sincronizar_playlists_artistas"
+        ) as sync:
+            response = self.client.post(
+                "/api/v1/playlists/artistas/sincronizar",
+                json={
+                    "playlist_origem": "Acervo",
+                    "artistas": ["Artista", " artista "],
+                },
+            )
+
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(response.json()["detail"]["code"], "duplicate_artists")
+        sync.assert_not_called()
+
     def test_artist_playlist_sync_returns_not_found_for_missing_tracks(self) -> None:
         with patch(
             "backend.api.routes.service.sincronizar_playlist_artista",
