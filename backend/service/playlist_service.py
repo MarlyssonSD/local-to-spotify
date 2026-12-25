@@ -10,7 +10,7 @@ from backend.utils.utils import jaccard_sim
 
 logger = logging.getLogger(__name__)
 
-CACHE_PLAYLIST_TTL_SECONDS = 300
+CACHE_PLAYLIST_TTL_SECONDS = 1200
 _cache_faixas_playlist: dict[
     str, tuple[float, tuple[dict[str, Any], ...]]
 ] = {}
