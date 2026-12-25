@@ -1,6 +1,7 @@
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
+import backend.service.playlist_service as playlist_service
 from backend.service.playlist_service import (
     ArtistTracksNotFoundError,
     sincronizar_playlist_artista,
@@ -25,6 +26,9 @@ def playlist(name: str, playlist_id: str, total: int) -> dict:
 
 
 class ArtistPlaylistSyncTests(unittest.TestCase):
+    def setUp(self) -> None:
+        playlist_service._cache_faixas_playlist.clear()
+
     def test_creates_artist_playlist_with_only_exact_artist_tracks(self) -> None:
         spotify = Mock()
         spotify.current_user_playlists.return_value = {
@@ -149,6 +153,81 @@ class ArtistPlaylistSyncTests(unittest.TestCase):
                 ["track-{0}".format(index) for index in range(200, 205)],
             ],
         )
+
+    def test_reuses_source_playlist_tracks_but_reads_destination_each_time(self) -> None:
+        spotify = Mock()
+        spotify.current_user_playlists.return_value = {
+            "items": [
+                playlist("Acervo", "cached-source-id", 1),
+                playlist("Artista", "artist-playlist-id", 0),
+            ],
+            "next": None,
+        }
+        spotify.playlist_items.side_effect = [
+            {"items": [track("source-track", "Artista")], "next": None},
+            {"items": [], "next": None},
+            {"items": [track("source-track", "Artista")], "next": None},
+        ]
+
+        sincronizar_playlist_artista(spotify, "Acervo", "Artista")
+        result = sincronizar_playlist_artista(spotify, "Acervo", "Artista")
+
+        self.assertEqual(result["musicas_encontradas"], 1)
+        self.assertEqual(result["musicas_adicionadas"], 0)
+        self.assertEqual(spotify.playlist_items.call_count, 3)
+
+    def test_forced_refresh_reads_source_playlist_again(self) -> None:
+        spotify = Mock()
+        spotify.current_user_playlists.return_value = {
+            "items": [
+                playlist("Acervo", "refresh-source-id", 1),
+                playlist("Artista", "artist-playlist-id", 1),
+            ],
+            "next": None,
+        }
+        spotify.playlist_items.side_effect = [
+            {"items": [track("first-track", "Artista")], "next": None},
+            {"items": [], "next": None},
+            {"items": [track("second-track", "Artista")], "next": None},
+            {"items": [track("first-track", "Artista")], "next": None},
+        ]
+
+        sincronizar_playlist_artista(spotify, "Acervo", "Artista")
+        result = sincronizar_playlist_artista(
+            spotify, "Acervo", "Artista", forcar_atualizacao=True
+        )
+
+        self.assertEqual(result["musicas_encontradas"], 1)
+        self.assertEqual(spotify.playlist_items.call_count, 4)
+        self.assertEqual(
+            spotify.playlist_add_items.call_args_list[-1].args,
+            (
+                "artist-playlist-id",
+                ["second-track"],
+            ),
+        )
+
+    def test_expired_source_playlist_cache_is_reloaded(self) -> None:
+        spotify = Mock()
+        spotify.playlist_items.side_effect = [
+            {"items": [track("first-track", "Artista")], "next": None},
+            {"items": [track("second-track", "Artista")], "next": None},
+        ]
+
+        with patch(
+            "backend.service.playlist_service.time.monotonic",
+            side_effect=[0, 0, 301, 301],
+        ):
+            first = playlist_service._obter_ids_faixas_playlist_cacheados(
+                spotify, "expired-source-id", False
+            )
+            second = playlist_service._obter_ids_faixas_playlist_cacheados(
+                spotify, "expired-source-id", False
+            )
+
+        self.assertEqual(first[0]["track"]["id"], "first-track")
+        self.assertEqual(second[0]["track"]["id"], "second-track")
+        self.assertEqual(spotify.playlist_items.call_count, 2)
 
 
 if __name__ == "__main__":

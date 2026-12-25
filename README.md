@@ -96,7 +96,7 @@ O cache fica no arquivo `.cache` da raiz do projeto e é reutilizado entre requi
 | `GET` | `/api/v1/health` | — | Estado da API |
 | `GET` | `/api/v1/musicas/buscar` | `titulo` obrigatório; `artista` opcional | Resultados ordenados pelo Jaccard existente |
 | `GET` | `/api/v1/playlists` | — | Playlists do usuário autenticado |
-| `POST` | `/api/v1/playlists/artista/sincronizar` | `playlist_origem` e `artista` obrigatórios | Cria a playlist do artista ou adiciona as faixas ainda ausentes |
+| `POST` | `/api/v1/playlists/artista/sincronizar` | `playlist_origem` e `artista` obrigatórios; `forcar_atualizacao` opcional (padrão `false`) | Cria a playlist do artista ou adiciona as faixas ainda ausentes |
 | `GET` | `/api/v1/auth/authorize` | — | URL para autorização OAuth |
 | `GET` | `/api/v1/auth/callback` | Parâmetros enviados pelo Spotify | Confirmação sem tokens |
 
@@ -105,6 +105,14 @@ Sincronize as músicas de um artista encontradas em uma playlist de origem:
 ```http
 POST http://127.0.0.1:8000/api/v1/playlists/artista/sincronizar?playlist_origem=Minha%20Playlist&artista=Nome%20do%20Artista
 ```
+
+As faixas da playlist de origem ficam em cache na memória por cinco minutos. Por padrão, uma sincronização reutiliza o cache válido; use `forcar_atualizacao=true` para reler a playlist imediatamente:
+
+```http
+POST http://127.0.0.1:8000/api/v1/playlists/artista/sincronizar?playlist_origem=Minha%20Playlist&artista=Nome%20do%20Artista&forcar_atualizacao=true
+```
+
+O cache é perdido quando a aplicação reinicia. A lista de playlists e as faixas da playlist de destino continuam sendo consultadas normalmente.
 
 O nome da playlist de origem e do artista é comparado sem diferenciar maiúsculas/minúsculas. Só são selecionadas faixas com um artista exatamente correspondente; a playlist de destino tem o nome do artista e é privada. Se ela já existir, apenas as faixas ausentes são adicionadas. Nomes de playlist duplicados retornam `409`; playlist de origem inexistente ou sem faixas do artista retorna `404`.
 

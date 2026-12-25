@@ -99,7 +99,38 @@ class ApiTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), result)
-        sync.assert_called_once_with(ANY, "Acervo", "Artista")
+        sync.assert_called_once_with(
+            ANY, "Acervo", "Artista", forcar_atualizacao=False
+        )
+
+    def test_artist_playlist_sync_can_force_source_playlist_refresh(self) -> None:
+        result = {
+            "playlist": {
+                "id": "artist-playlist-id",
+                "nome": "Artista",
+                "total_musicas": 0,
+            },
+            "criada": False,
+            "musicas_encontradas": 0,
+            "musicas_adicionadas": 0,
+        }
+        with patch(
+            "backend.api.routes.service.sincronizar_playlist_artista",
+            return_value=result,
+        ) as sync:
+            response = self.client.post(
+                "/api/v1/playlists/artista/sincronizar",
+                params={
+                    "playlist_origem": "Acervo",
+                    "artista": "Artista",
+                    "forcar_atualizacao": "true",
+                },
+            )
+
+        self.assertEqual(response.status_code, 200)
+        sync.assert_called_once_with(
+            ANY, "Acervo", "Artista", forcar_atualizacao=True
+        )
 
     def test_artist_playlist_sync_returns_not_found_for_missing_tracks(self) -> None:
         with patch(

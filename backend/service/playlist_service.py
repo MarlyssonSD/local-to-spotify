@@ -1,4 +1,6 @@
 import logging
+import threading
+import time
 from typing import Any
 
 from spotipy import Spotify
@@ -7,6 +9,12 @@ import backend.core.config as config
 from backend.utils.utils import jaccard_sim
 
 logger = logging.getLogger(__name__)
+
+CACHE_PLAYLIST_TTL_SECONDS = 300
+_cache_faixas_playlist: dict[
+    str, tuple[float, tuple[dict[str, Any], ...]]
+] = {}
+_cache_faixas_playlist_lock = threading.Lock()
 
 
 class PlaylistNotFoundError(Exception):
@@ -121,8 +129,41 @@ def _obter_ids_faixas_playlist(sp: Spotify, playlist_id: str) -> list[dict[str, 
     return faixas
 
 
+def _obter_ids_faixas_playlist_cacheados(
+    sp: Spotify, playlist_id: str, forcar_atualizacao: bool
+) -> list[dict[str, Any]]:
+    agora = time.monotonic()
+    with _cache_faixas_playlist_lock:
+        entrada = _cache_faixas_playlist.get(playlist_id)
+        if (
+            not forcar_atualizacao
+            and entrada
+            and agora - entrada[0] < CACHE_PLAYLIST_TTL_SECONDS
+        ):
+            return list(entrada[1])
+
+    faixas = _obter_ids_faixas_playlist(sp, playlist_id)
+    carregada_em = time.monotonic()
+    with _cache_faixas_playlist_lock:
+        _cache_faixas_playlist[playlist_id] = (
+            carregada_em,
+            tuple(faixas),
+        )
+        expiradas = [
+            id_playlist
+            for id_playlist, (timestamp_cache, _) in _cache_faixas_playlist.items()
+            if carregada_em - timestamp_cache >= CACHE_PLAYLIST_TTL_SECONDS
+        ]
+        for id_playlist in expiradas:
+            del _cache_faixas_playlist[id_playlist]
+    return faixas
+
+
 def sincronizar_playlist_artista(
-    sp: Spotify, playlist_origem: str, artista: str
+    sp: Spotify,
+    playlist_origem: str,
+    artista: str,
+    forcar_atualizacao: bool = False,
 ) -> dict[str, Any]:
     """Create or update an artist playlist using tracks from a source playlist."""
     playlists = listar_playlists(sp)
@@ -150,7 +191,9 @@ def sincronizar_playlist_artista(
     artista_procurado = artista.strip().casefold()
     ids_origem: list[str] = []
     ids_vistos: set[str] = set()
-    for item in _obter_ids_faixas_playlist(sp, origem["id"]):
+    for item in _obter_ids_faixas_playlist_cacheados(
+        sp, origem["id"], forcar_atualizacao
+    ):
         track = item.get("track")
         if not track:
             continue

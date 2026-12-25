@@ -84,6 +84,10 @@ def listar_playlists(
 def sincronizar_playlist_artista(
     playlist_origem: str = Query(min_length=1, max_length=200),
     artista: str = Query(min_length=1, max_length=200),
+    forcar_atualizacao: bool = Query(
+        default=False,
+        description="Relê a playlist de origem, ignorando o cache válido.",
+    ),
     spotify: Spotify = Depends(auth.autentica_spotify_api),
 ) -> ArtistPlaylistSyncResponse:
     playlist_origem = playlist_origem.strip()
@@ -99,7 +103,10 @@ def sincronizar_playlist_artista(
 
     try:
         resultado = service.sincronizar_playlist_artista(
-            spotify, playlist_origem, artista
+            spotify,
+            playlist_origem,
+            artista,
+            forcar_atualizacao=forcar_atualizacao,
         )
     except service.PlaylistNotFoundError:
         raise HTTPException(
